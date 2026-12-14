@@ -63,13 +63,15 @@ func (v *Venom) RunTestStep(ctx context.Context, e ExecutorRunner, tc *TestCase,
 				Error(ctx, "unable to marshal result: %v", err)
 			}
 
-			filename := filepath.Join(v.OutputDir, fmt.Sprintf("%s.%s.testcase.%d.step.%d.%d.dump.json", slug.Make(StringVarFromCtx(ctx, "venom.testsuite.shortName")), slug.Make(tc.Name), tc.number, stepNumber, rangedIndex))
+			filename := filepath.Join(v.OutputDir, dumpFilename(StringVarFromCtx(ctx, "venom.testsuite.shortName"), tc.Name, tc.number, stepNumber, rangedIndex))
 
+			// The dump is a debug artifact: failing to write it must not abort the step,
+			// otherwise the step's computed variables are never stored.
 			if err := os.WriteFile(filename, []byte(HideSensitive(ctx, string(output))), 0o644); err != nil {
 				Error(ctx, "Error while creating file %s: %v", filename, err)
-				return
+			} else {
+				tc.computedVerbose = append(tc.computedVerbose, fmt.Sprintf("writing %s", filename))
 			}
-			tc.computedVerbose = append(tc.computedVerbose, fmt.Sprintf("writing %s", filename))
 		}
 
 		for _, i := range e.Info() {
@@ -178,4 +180,19 @@ func (v *Venom) runTestStepExecutor(ctx context.Context, e ExecutorRunner, tc *T
 	case <-ctxTimeout.Done():
 		return nil, fmt.Errorf("Timeout after %d second(s)", e.Timeout())
 	}
+}
+
+// maxFilenameLength is the common filesystem limit (bytes) for a single path component.
+const maxFilenameLength = 255
+
+// dumpFilename builds the step dump filename, truncating the slugified suite and
+// testcase names so the result never exceeds maxFilenameLength. Uniqueness is kept
+// by the testcase, step and range numbers in the suffix.
+func dumpFilename(suiteName, testCaseName string, testCaseNumber, stepNumber, rangedIndex int) string {
+	suffix := fmt.Sprintf(".testcase.%d.step.%d.%d.dump.json", testCaseNumber, stepNumber, rangedIndex)
+	prefix := slug.Make(suiteName) + "." + slug.Make(testCaseName)
+	if budget := maxFilenameLength - len(suffix); len(prefix) > budget {
+		prefix = prefix[:budget]
+	}
+	return prefix + suffix
 }
