@@ -19,9 +19,13 @@ package venom
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"strings"
 	"testing"
 
+	"github.com/ovh/venom/interpolate"
+	"github.com/rockbears/yaml"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -61,15 +65,16 @@ output:
 	require.Equal(t, systemout, flat["result.systemout"])
 	require.Equal(t, strings.ToUpper(systemout), flat["result.upper"])
 	require.Equal(t, base64.StdEncoding.EncodeToString([]byte(systemout)), flat["result.base64"])
+}
 
 // TestUserExecutorOutputInterpolationCamelCase reproduces the bug where user-executor
 // output leaves camelCase templates uninterpolated when vars are dumped with DumpString.
 // Root cause: DumpString lowercases keys before interpolate.Do, but templates keep original casing.
 func TestUserExecutorOutputInterpolationCamelCase(t *testing.T) {
 	computedVars := H{
-		"session_id":         "sess-123",
-		"revision":           "rev-1",
-		"deploymentLocator":  "loc-abc-xyz",
+		"session_id":        "sess-123",
+		"revision":          "rev-1",
+		"deploymentLocator": "loc-abc-xyz",
 	}
 
 	type Output struct {
