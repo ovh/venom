@@ -17,8 +17,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mitchellh/mapstructure"
 	"github.com/ovh/venom"
@@ -45,6 +47,7 @@ type Executor struct {
 	Body              string            `json:"body" yaml:"body"`
 	BodyFile          string            `json:"bodyfile" yaml:"bodyfile"`
 	PreserveBodyFile  bool              `json:"preserve_bodyfile" yaml:"preserve_bodyfile" mapstructure:"preserve_bodyfile"`
+	ExportCurl        bool              `json:"export_curl,omitempty" yaml:"export_curl,omitempty" mapstructure:"export_curl"`
 	MultipartForm     interface{}       `json:"multipart_form" yaml:"multipart_form"`
 	Headers           Headers           `json:"headers" yaml:"headers"`
 	IgnoreVerifySSL   bool              `json:"ignore_verify_ssl" yaml:"ignore_verify_ssl" mapstructure:"ignore_verify_ssl"`
@@ -79,6 +82,7 @@ type HTTPRequest struct {
 	Header   http.Header `json:"header,omitempty"`
 	Body     string      `json:"body,omitempty"`
 	Form     url.Values  `json:"form,omitempty"`
+	Curl     string      `json:"curl,omitempty" yaml:"curl,omitempty"`
 	PostForm url.Values  `json:"post_form,omitempty"`
 }
 
@@ -253,15 +257,82 @@ func (Executor) Run(ctx context.Context, step venom.TestStep) (interface{}, erro
 	}
 
 	requestContentType := result.Request.Header.Get("Content-Type")
+	bodyWithheld := false
 	// if PreserveBodyFile == true, the body is not interpolated.
 	// So, no need to keep it in request here (to re-inject it in vars)
 	// this will avoid to be interpolated after in vars too.
 	if e.PreserveBodyFile || !isContentTypeSupported(requestContentType) {
+		bodyWithheld = result.Request.Body != ""
 		result.Request.Body = ""
+	}
+	if e.ExportCurl && !bodyWithheld && e.MultipartForm == nil {
+		result.Request.Curl = result.Request.curlCommand(ctx)
 	}
 
 	result.StatusCode = resp.StatusCode
 	return result, nil
+}
+
+func (r HTTPRequest) curlCommand(ctx context.Context) string {
+	contentType := r.Header.Get("Content-Type")
+	if strings.HasPrefix(parseContentType(contentType), "multipart/") || !utf8.ValidString(r.Body) || strings.ContainsRune(r.Body, 0) {
+		return ""
+	}
+
+	u, err := url.Parse(r.URL)
+	if err != nil {
+		return ""
+	}
+	if u.User != nil {
+		u.User = url.UserPassword("__hidden__", "__hidden__")
+	}
+	// Preserve the order and encoding of every untouched query parameter.
+	fields := strings.Split(u.RawQuery, "&")
+	for i, field := range fields {
+		key, raw, ok := strings.Cut(field, "=")
+		if !ok {
+			continue
+		}
+		value, err := url.QueryUnescape(raw)
+		if err == nil {
+			if masked := venom.HideSensitive(ctx, value); masked != value {
+				fields[i] = key + "=" + url.QueryEscape(masked)
+			}
+		}
+	}
+	u.RawQuery = strings.Join(fields, "&")
+
+	quote := func(value string) string {
+		return "'" + strings.ReplaceAll(venom.HideSensitive(ctx, value), "'", `'\''`) + "'"
+	}
+	args := []string{"curl", "--globoff"}
+	if r.Method == http.MethodHead {
+		args = append(args, "--head")
+	} else {
+		args = append(args, "--request", quote(r.Method))
+	}
+	args = append(args, "--url", quote(u.String()))
+	names := make([]string, 0, len(r.Header))
+	for name := range r.Header {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		for _, value := range r.Header[name] {
+			switch strings.ToLower(name) {
+			case "authorization", "proxy-authorization", "cookie", "x-api-key":
+				value = "__hidden__"
+			}
+			args = append(args, "--header", quote(name+": "+value))
+		}
+	}
+	if r.Body != "" {
+		if contentType == "" {
+			args = append(args, "--header", "'Content-Type:'")
+		}
+		args = append(args, "--data-raw", quote(r.Body))
+	}
+	return strings.Join(args, " ")
 }
 
 // getRequest returns the request correctly set for the current executor
