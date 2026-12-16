@@ -16,6 +16,13 @@ on:
       - 'internal/develop'
       - 'internal/master'
 
+# A branch with an open PR fires both push and pull_request for the same commit.
+# Key on the branch name (head_ref for PRs, ref_name for pushes) so only one
+# runs; this also cancels a superseded run when a newer push lands.
+concurrency:
+  group: ci-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
