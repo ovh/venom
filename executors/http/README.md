@@ -16,6 +16,7 @@ In your yaml file, you can use:
   - multipart_form (optional): cannot be combined with body or bodyFile
   - preserve_bodyfile (optional) skip file content interpolation
   - headers (optional)
+  - export_curl (optional, default false) include a curl command in result.request.curl
   - proxy (optional): set to use a proxy server for connection to url
   - resolve (optional): array of custom resolver of host and port pair. example: foo.com:443:127.0.0.1
   - ignore_verify_ssl (optional): set to true if you use a self-signed SSL on remote for example
@@ -153,6 +154,7 @@ result.headers
 result.err
 ```
 - result.timeseconds: execution duration
+- result.request.curl: POSIX shell command when `export_curl` is enabled and the request can be exported
 - result.request.method: HTTP method of the request
 - result.request.url: HTTP URL of the request
 - result.request.body: body content as string
@@ -163,6 +165,34 @@ result.err
 - result.bodyjson: body of HTTP response if it's a JSON. You can access json data as result.bodyjson.yourkey for example.
 - result.headers: headers of HTTP response
 - result.statuscode: Status Code of HTTP response
+
+### Troubleshoot a single step with curl
+
+Run `venom run -v` with `export_curl` and `info` on the step you want to inspect.
+
+```yaml
+- type: http
+  url: https://example.org
+  path: /items
+  query_parameters:
+    q: red blue
+  export_curl: true
+  info: "{{.result.request.curl}}"
+```
+
+Venom sends the request once and formats the command without running curl.
+It expands `info` before checking assertions, so you can still see the command
+when the server returns an unexpected status. Transport errors skip `info`.
+Binary, multipart and withheld bodies (including preserved body files) have no export.
+
+Copy just the command into a POSIX shell to replay the initial request.
+It excludes subsequent redirects. Supply any custom transport settings yourself,
+such as proxies, DNS overrides, Unix sockets or TLS certificates.
+
+The command masks URL credentials, declared secrets and sensitive headers
+such as `Authorization`, `Proxy-Authorization`, `Cookie` and `X-API-Key`.
+Restore masked values locally before running it. Review the URL, headers and
+body for undeclared sensitive data before sharing.
 
 ### JSON keys
 

@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ovh/venom"
+	"github.com/ovh/venom/interpolate"
 )
 
 func generateClientFile(t *testing.T) (string, string) {
@@ -307,4 +308,121 @@ func TestMultipartForm_RepeatedFileField(t *testing.T) {
 
 	_, err = mr.NextPart()
 	require.ErrorIs(t, err, io.EOF)
+}
+
+func TestExportCurlInfo(t *testing.T) {
+	const body = "@it's $HOME\nsecond line"
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		data, err := io.ReadAll(r.Body)
+		if err != nil || string(data) != body || r.Method != http.MethodPost || r.RequestURI != "/items?q=red+blue%26green" ||
+			r.Host != "items.example" || r.Header.Get("X-Note") != "it's here" || r.Header.Get("Content-Type") != "" {
+			t.Errorf("unexpected request %v, body %q, read error %v", r, data, err)
+		}
+		w.WriteHeader(http.StatusUnprocessableEntity)
+	}))
+	t.Cleanup(srv.Close)
+
+	res, err := (Executor{}).Run(context.Background(), venom.TestStep{
+		"method":           "POST",
+		"url":              srv.URL,
+		"path":             "/items",
+		"query_parameters": map[string]string{"q": "red blue&green"},
+		"headers":          Headers{"X-Note": "it's here", "Host": "items.example"},
+		"body":             body,
+		"export_curl":      true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, int32(1), calls.Load())
+	require.Equal(t, http.StatusUnprocessableEntity, res.(Result).StatusCode)
+	vars, err := venom.DumpString(res)
+	require.NoError(t, err)
+	info, err := interpolate.Do("{{.result.request.curl}}", vars)
+	require.NoError(t, err)
+	want := `curl --globoff --request 'POST' --url '` + srv.URL + `/items?q=red+blue%26green' --header 'Host: items.example' --header 'X-Note: it'\''s here' --header 'Content-Type:' --data-raw '@it'\''s $HOME
+second line'`
+	require.Equal(t, want, info)
+}
+
+func TestExportCurl(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	t.Cleanup(srv.Close)
+	file := filepath.Join(t.TempDir(), "body.txt")
+	require.NoError(t, os.WriteFile(file, []byte("private"), 0600))
+	for _, tc := range []struct {
+		name string
+		step venom.TestStep
+		want string
+	}{
+		{"disabled", venom.TestStep{}, ""},
+		{"default GET", venom.TestStep{"export_curl": true}, "curl --globoff --request 'GET' --url '" + srv.URL + "'"},
+		{"HEAD", venom.TestStep{"export_curl": true, "method": "HEAD"}, "curl --globoff --head --url '" + srv.URL + "'"},
+		{"preserved file", venom.TestStep{"export_curl": true, "bodyfile": file, "preserve_bodyfile": true}, ""},
+		{"multipart", venom.TestStep{"export_curl": true, "multipart_form": map[string]interface{}{"field": "value"}}, ""},
+		{"binary", venom.TestStep{"export_curl": true, "headers": Headers{"Content-Type": "application/octet-stream"}, "body": "data"}, ""},
+		{"NUL", venom.TestStep{"export_curl": true, "body": "a\x00b"}, ""},
+		{"invalid UTF-8", venom.TestStep{"export_curl": true, "body": "\xff"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.step["url"] = srv.URL
+			res, err := (Executor{}).Run(context.Background(), tc.step)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, res.(Result).Request.Curl)
+		})
+	}
+}
+
+func TestCurlCommandMasking(t *testing.T) {
+	ctx := context.WithValue(context.Background(), venom.ContextKey("secrets"), []string{"don't share"})
+	const original = "https://user:password@example.org/?z=%2f&a=don%27t+share&z=red%20blue"
+	r := HTTPRequest{
+		Method: "POST",
+		URL:    original,
+		Header: http.Header{
+			"Authorization":       {"Basic private"},
+			"Proxy-Authorization": {"Bearer private"},
+			"Cookie":              {"id=private"},
+			"X-API-Key":           {"private"},
+			"Content-Type":        {"text/plain"},
+			"X-Note":              {"first", "don't share"},
+		},
+		Body: "don't share",
+	}
+	want := "curl --globoff --request 'POST' --url 'https://__hidden__:__hidden__@example.org/?z=%2f&a=__hidden__&z=red%20blue'" +
+		" --header 'Authorization: __hidden__' --header 'Content-Type: text/plain' --header 'Cookie: __hidden__'" +
+		" --header 'Proxy-Authorization: __hidden__' --header 'X-API-Key: __hidden__'" +
+		" --header 'X-Note: first' --header 'X-Note: __hidden__' --data-raw '__hidden__'"
+	require.Equal(t, want, r.curlCommand(ctx))
+	require.Equal(t, original, r.URL)
+	require.Equal(t, "Basic private", r.Header.Get("Authorization"))
+	require.Equal(t, "don't share", r.Header["X-Note"][1])
+	require.Equal(t, "don't share", r.Body)
+}
+
+func TestExportCurlOnFailedStatusAssertion(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+	}))
+	t.Cleanup(srv.Close)
+	venom.InitTestLogger(t)
+	v := venom.New()
+	v.Verbose = 1
+	v.RegisterExecutorBuiltin(Name, New())
+	step := venom.TestStep{
+		"type":             Name,
+		"url":              srv.URL,
+		"path":             "/items",
+		"query_parameters": map[string]string{"q": "red blue"},
+		"export_curl":      true,
+		"info":             "{{.result.request.curl}}",
+	}
+	ctx, runner, err := v.GetExecutorRunner(context.Background(), step, venom.H{})
+	require.NoError(t, err)
+	result := venom.TestStepResult{ComputedVars: venom.H{}}
+	v.RunTestStep(ctx, runner, &venom.TestCase{}, &result, 0, 0, step)
+	require.False(t, result.AssertionsApplied.OK)
+	require.Len(t, result.Errors, 1)
+	require.Contains(t, result.Errors[0].Value, "result.statuscode ShouldEqual 200")
+	require.Equal(t, []string{"curl --globoff --request 'GET' --url '" + srv.URL + "/items?q=red+blue'"}, result.ComputedInfo)
 }
