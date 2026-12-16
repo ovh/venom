@@ -88,14 +88,24 @@ jobs:
         id: need
         run: |
           set -euo pipefail
-          ahead=$(git rev-list --count origin/internal/develop..origin/master)
-          echo "Commits on master not in internal/develop: ${ahead}"
-          echo "ahead=${ahead}" >> "$GITHUB_OUTPUT"
-          if [ "${ahead}" -eq 0 ]; then
-            echo "internal/develop already contains master; nothing to sync"
+          # Compare content, not commits: master can carry merge-only commits
+          # (tree-identical to what internal/develop already has) that would
+          # otherwise open an empty PR. merge-tree exits 1 on conflicts, which
+          # are real changes that need a PR.
+          if merged=$(git merge-tree --write-tree origin/internal/develop origin/master); then
+            if [ "${merged}" = "$(git rev-parse origin/internal/develop^{tree})" ]; then
+              needed=false
+              echo "Merging master changes nothing in internal/develop; nothing to sync"
+            else
+              needed=true
+            fi
+          else
+            needed=true
+            echo "Merging master into internal/develop conflicts; sync PR needed"
           fi
+          echo "needed=${needed}" >> "$GITHUB_OUTPUT"
       - name: Require CI_GH_TOKEN for PR operations
-        if: steps.need.outputs.ahead != '0'
+        if: steps.need.outputs.needed == 'true'
         env:
           PAT: ${{ secrets.CI_GH_TOKEN }}
         run: |
@@ -112,7 +122,7 @@ jobs:
           echo "CI_GH_TOKEN OK for PR operations"
 
       - name: Create sync branch
-        if: steps.need.outputs.ahead != '0'
+        if: steps.need.outputs.needed == 'true'
         id: merge
         run: |
           set -euo pipefail
@@ -142,7 +152,7 @@ jobs:
           git push --force-with-lease -u origin "HEAD:${BRANCH}"
 
       - name: Ensure needs-manual-merge label exists
-        if: steps.need.outputs.ahead != '0' && steps.merge.outputs.conflict == 'true'
+        if: steps.need.outputs.needed == 'true' && steps.merge.outputs.conflict == 'true'
         env:
           GH_TOKEN: ${{ secrets.CI_GH_TOKEN }}
         run: |
@@ -152,7 +162,7 @@ jobs:
             --force >/dev/null 2>&1 || true
 
       - name: Open or update pull request for QE review
-        if: steps.need.outputs.ahead != '0'
+        if: steps.need.outputs.needed == 'true'
         env:
           GH_TOKEN: ${{ secrets.CI_GH_TOKEN }}
           BRANCH: ${{ steps.merge.outputs.branch }}
