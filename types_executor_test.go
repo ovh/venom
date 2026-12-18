@@ -22,6 +22,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -61,4 +62,49 @@ output:
 	require.Equal(t, systemout, flat["result.systemout"])
 	require.Equal(t, strings.ToUpper(systemout), flat["result.upper"])
 	require.Equal(t, base64.StdEncoding.EncodeToString([]byte(systemout)), flat["result.base64"])
+}
+
+type recordExecutor struct{ step *TestStep }
+
+func (e recordExecutor) Run(_ context.Context, step TestStep) (interface{}, error) {
+	*e.step = step
+	return result{}, nil
+}
+
+func TestUserExecutorInterpolatesSuiteVars(t *testing.T) {
+	InitTestLogger(t)
+	const steps = `
+steps:
+- type: record
+  script: echo '{{ printf "%s" .testvar }}'
+  headers: {{ .headers }}
+`
+	tests := []struct {
+		name  string
+		input string
+	}{
+		{name: "without input"},
+		{name: "with input", input: "input:\n  foo: bar"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got TestStep
+			v := New()
+			v.RegisterExecutorBuiltin("record", recordExecutor{step: &got})
+			ux := UserExecutor{
+				Executor:  "recordVars",
+				RawInputs: []byte(tt.input),
+				Raw:       []byte("executor: recordVars\n" + tt.input + steps),
+			}
+			runner := newExecutorRunner(ux, ux.Executor, "user", 0, nil, 0, 0, nil)
+			tc := &TestCase{
+				TestCaseInput: TestCaseInput{Name: "record-case"},
+				TestSuiteVars: H{"testvar": "hello", "headers": map[string]interface{}{"X-Test": "hello"}},
+			}
+			_, err := v.RunUserExecutor(context.Background(), runner, tc, &TestStepResult{}, TestStep{})
+			require.NoError(t, err)
+			assert.Equal(t, "echo 'hello'", got["script"])
+			assert.Equal(t, map[string]interface{}{"X-Test": "hello"}, got["headers"])
+		})
+	}
 }

@@ -207,17 +207,16 @@ func (ux UserExecutor) ZeroValueResult() interface{} {
 func (v *Venom) RunUserExecutor(ctx context.Context, runner ExecutorRunner, tcIn *TestCase, tsIn *TestStepResult, step TestStep) (interface{}, error) {
 	vrs := tcIn.TestSuiteVars.Clone()
 	ux := runner.GetExecutor().(UserExecutor)
-	var tsVars map[string]string
 	newUX := UserExecutor{}
-	var err error
+
+	// the testsuite vars are needed to interpolate the executor, even when it has no inputs
+	tsVars, err := DumpString(vrs)
+	if err != nil {
+		return nil, errors.Wrapf(err, "error processing executor inputs: unable to dump testsuite vars")
+	}
 
 	// process inputs
 	if len(ux.RawInputs) != 0 {
-		tsVars, err = DumpString(vrs)
-		if err != nil {
-			return nil, errors.Wrapf(err, "error processing executor inputs: unable to dump testsuite vars")
-		}
-
 		interpolatedInput, err := interpolate.Do(string(ux.RawInputs), tsVars)
 		if err != nil {
 			return nil, errors.Wrapf(err, "unable to interpolate executor inputs %q", ux.Executor)
