@@ -131,6 +131,7 @@ func TestInterpolation_without_match_Of_String(t *testing.T) {
 }
 
 func TestCookieRedirect(t *testing.T) {
+	venom.InitTestLogger(t)
 	callCount := atomic.Int32{}
 	ctx := context.Background()
 
@@ -179,6 +180,63 @@ func TestCookieRedirect(t *testing.T) {
 	require.Equal(t, result.StatusCode, http.StatusOK)
 
 	require.Equal(t, int32(1), callCount.Load())
+}
+
+// ctxWithHeaders mimics what venom passes to an executor: one context value per variable,
+// and the global headers of the testsuite.
+func ctxWithHeaders(vars, headers map[string]string) context.Context {
+	ctx := context.Background()
+	keys := []string{}
+	for k, v := range vars {
+		ctx = context.WithValue(ctx, venom.ContextKey("var."+k), v)
+		keys = append(keys, k)
+	}
+	ctx = context.WithValue(ctx, venom.ContextKey("vars"), keys)
+	return context.WithValue(ctx, venom.ContextKey("headers"), headers)
+}
+
+func TestGlobalHeaders(t *testing.T) {
+	venom.InitTestLogger(t)
+
+	var got http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+	}))
+	t.Cleanup(srv.Close)
+
+	ctx := ctxWithHeaders(
+		map[string]string{
+			"venom.testsuite":       "My Suite",
+			"venom.testcase":        "first case",
+			"venom.teststep.number": "2",
+			"run_id":                "jenkins-42",
+		},
+		map[string]string{
+			"X-Test-Run-Id": "{{.run_id}}",
+			"X-Test-Suite":  "{{.venom.testsuite}}",
+			"X-Test-Case":   "{{.venom.testcase | snakecase}}",
+			"baggage":       "test.run_id={{.run_id}},test.step={{.venom.teststep.number}}",
+			"X-Static":      "plain",
+			"X-Overridden":  "from-global",
+			"X-Unresolved":  "{{.nope}}",
+		},
+	)
+
+	e := &Executor{}
+	_, err := e.Run(ctx, venom.TestStep{
+		"method":  http.MethodGet,
+		"url":     srv.URL,
+		"headers": map[string]interface{}{"x-overridden": "from-step"},
+	})
+	require.NoError(t, err)
+
+	require.Equal(t, "jenkins-42", got.Get("X-Test-Run-Id"))
+	require.Equal(t, "My Suite", got.Get("X-Test-Suite"))
+	require.Equal(t, "first_case", got.Get("X-Test-Case"), "variable helpers work in header values")
+	require.Equal(t, "test.run_id=jenkins-42,test.step=2", got.Get("baggage"))
+	require.Equal(t, "plain", got.Get("X-Static"))
+	require.Equal(t, []string{"from-step"}, got.Values("X-Overridden"), "a header set by the step wins, whatever its case")
+	require.Equal(t, "{{.nope}}", got.Get("X-Unresolved"), "unknown variables are left as is")
 }
 
 func TestResponseHeaders_MultipleValues(t *testing.T) {

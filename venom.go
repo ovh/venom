@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -66,6 +67,9 @@ type Venom struct {
 	Tests     Tests
 	variables H
 	secrets   H
+
+	// Headers are sent by every http step, whatever the testsuite. A testsuite can override them.
+	Headers map[string]string
 
 	LibDir        string
 	OutputFormat  string
@@ -413,6 +417,27 @@ func AllVarsFromCtx(ctx context.Context) H {
 		res.Add(k, VarFromCtx(ctx, k))
 	}
 	return res
+}
+
+// HeadersFromCtx returns the headers every http step of the running testsuite must send: the ones
+// configured for venom, overridden by the ones of the testsuite. Values are not interpolated yet.
+func HeadersFromCtx(ctx context.Context) map[string]string {
+	h, _ := ctx.Value(ContextKey("headers")).(map[string]string)
+	return h
+}
+
+// mergeHeaders merges headers by name, ignoring the case: the last ones win.
+func mergeHeaders(headers ...map[string]string) map[string]string {
+	var merged map[string]string
+	for _, hs := range headers {
+		for k, v := range hs {
+			if merged == nil {
+				merged = map[string]string{}
+			}
+			merged[http.CanonicalHeaderKey(k)] = v
+		}
+	}
+	return merged
 }
 
 func JSONUnmarshal(btes []byte, i interface{}) error {

@@ -104,12 +104,13 @@ type TestSuiteXML struct {
 }
 
 type TestSuiteInput struct {
-	Name        string          `json:"name" yaml:"name"`
-	APICovered  []string        `json:"api_covered,omitempty" yaml:"api_covered,omitempty"`
-	Description string          `json:"description" yaml:"description"`
-	TestCases   []TestCaseInput `json:"testcases" yaml:"testcases"`
-	Vars        H               `json:"vars" yaml:"vars"`
-	Secrets     []string        `json:"secrets" yaml:"secrets"`
+	Name        string            `json:"name" yaml:"name"`
+	APICovered  []string          `json:"api_covered,omitempty" yaml:"api_covered,omitempty"`
+	Description string            `json:"description" yaml:"description"`
+	TestCases   []TestCaseInput   `json:"testcases" yaml:"testcases"`
+	Vars        H                 `json:"vars" yaml:"vars"`
+	Secrets     []string          `json:"secrets" yaml:"secrets"`
+	Headers     map[string]string `json:"headers,omitempty" yaml:"headers,omitempty"`
 }
 
 type TestSuite struct {
@@ -119,6 +120,8 @@ type TestSuite struct {
 	TestCases   []TestCase `json:"testcases" yaml:"testcases"`
 	Vars        H          `json:"vars" yaml:"vars"`
 	Secrets     []string   `json:"secrets" yaml:"secrets"`
+	// Headers are sent by every http step of the testsuite, see HeadersFromCtx.
+	Headers map[string]string `json:"-" yaml:"-"`
 
 	// computed
 	ShortName    string `json:"shortname" yaml:"-"`

@@ -35,6 +35,7 @@ Venom is a CLI (Command Line Interface) that aims to create, manage and run your
     - [Variable helpers](#variable-helpers)
   - [Use outputs from a test step as input of another test step](#use-outputs-from-a-test-step-as-input-of-another-test-step)
   - [Builtin venom variables](#builtin-venom-variables)
+    - [Global HTTP headers](#global-http-headers)
     - [Secrets variables](#secrets-variables)
   - [Assertions](#assertions)
     - [Keywords](#keywords)
@@ -637,6 +638,60 @@ Builtin variables:
 * {{.venom.testsuite.totalSteps}}
 * {{.venom.timestamp}}
 
+
+### Global HTTP headers
+
+A `headers` section defines headers that every `http` step sends, so you don't repeat them in each step (like global headers in an API client). It can be written in two places:
+
+| Where | Applies to | Example |
+|-------|------------|---------|
+| `headers:` in [`.venomrc`](#use-a-configuration-file) | every testsuite | run id, release, anything shared by the whole run |
+| `headers:` at the top of a testsuite file | that testsuite only | overrides the `.venomrc` value with the same name |
+| `headers:` on an `http` step | that step only | overrides both |
+
+The header name is not case-sensitive: `x-test-run-id` and `X-Test-Run-Id` are the same header.
+
+```yaml
+# .venomrc
+headers:
+  X-Test-Run-Id: "jenkins-{{.build_number}}"
+  X-Test-Suite: "{{.venom.testsuite}}"
+  X-Test-Case: "{{.venom.testcase | snakecase}}"
+  baggage: "test.run_id=jenkins-{{.build_number}},test.suite={{.venom.testsuite | snakecase}},test.case={{.venom.testcase | snakecase}}"
+```
+
+```yaml
+# my-testsuite.yml: replaces X-Test-Suite for this testsuite, the other headers still apply
+name: My Testsuite
+headers:
+  X-Test-Suite: "payments-{{.venom.testsuite}}"
+testcases:
+- name: create a payment
+  steps:
+  - type: http
+    method: POST
+    url: http://localhost:8080/payments
+    headers:
+      X-Test-Case: "this step wins" # replaces the global X-Test-Case for this step
+```
+
+```bash
+$ venom run --var build_number=$BUILD_NUMBER
+```
+
+Values are resolved separately for each request. They can use your own variables (`--var`, `vars:`, ...), the [builtin variables](#builtin-venom-variables) and the [variable helpers](#variable-helpers). The ones that change along the run are:
+
+| Value | Resolved to |
+|-------|-------------|
+| `{{.venom.testsuite}}` | name of the running testsuite |
+| `{{.venom.testcase}}` | name of the running testcase |
+| `{{.venom.teststep.number}}` | number of the running step |
+
+Good to know:
+* Always quote a value that starts with `{{`, otherwise it is not valid YAML.
+* Venom sends names and values as written and does not encode them. Names of testcases often contain spaces, so use a helper such as `| snakecase` or `| nospace` where spaces are not allowed (for example in a W3C `baggage` value). Do not use `replace " " "-"`: it fails while variables are not resolved yet.
+* A value that cannot be resolved is sent as is, and a warning is written to `venom.log`.
+* Only the `http` executor sends these headers.
 
 ### Secrets variables
 

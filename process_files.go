@@ -214,6 +214,7 @@ func (v *Venom) readFiles(ctx context.Context, filesPath []string) (err error) {
 			TestCases:   make([]TestCase, len(testSuiteInput.TestCases)),
 			Vars:        testSuiteInput.Vars,
 			Secrets:     testSuiteInput.Secrets,
+			Headers:     testSuiteInput.Headers,
 		}
 
 		// Extract source line numbers from original YAML (before interpolation)

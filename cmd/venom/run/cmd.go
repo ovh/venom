@@ -37,6 +37,7 @@ var (
 	stopOnFailure bool
 	verbose       int = 0 // Set the default value for verboseFlag
 	openApiReport bool
+	headers       map[string]string
 
 	variablesFlag     *[]string
 	formatFlag        *string
@@ -186,6 +187,8 @@ type ConfigFileData struct {
 	VariablesFiles *[]string `json:"variables_files,omitempty" yaml:"variables_files,omitempty"`
 	Verbosity      *int      `json:"verbosity,omitempty" yaml:"verbosity,omitempty"`
 	OpenApiReport  *bool     `json:"open_api_report,omitempty" yaml:"open_api_report,omitempty"`
+	// Headers are sent by every http step of every testsuite.
+	Headers map[string]string `json:"headers,omitempty" yaml:"headers,omitempty"`
 }
 
 // Configuration file overrides the environment variables.
@@ -241,6 +244,9 @@ func initFromReaderConfigFile(reader io.Reader) error {
 	}
 	if configFileData.OpenApiReport != nil {
 		openApiReport = *configFileData.OpenApiReport
+	}
+	if len(configFileData.Headers) > 0 {
+		headers = configFileData.Headers
 	}
 
 	return nil
@@ -380,6 +386,7 @@ var Cmd = &cobra.Command{
 		v.HtmlReport = htmlReport
 		v.Verbose = verbose
 		v.OpenApiReport = openApiReport
+		v.Headers = headers
 		v.MetricsEnabled = metricsEnabled
 		v.MetricsOutput = metricsOutput
 

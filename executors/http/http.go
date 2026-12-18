@@ -125,14 +125,30 @@ func (Executor) Run(ctx context.Context, step venom.TestStep) (interface{}, erro
 		e.Headers = make(Headers)
 	}
 
-	// Extract and set all headers that start with "header_"
-	for k, v := range varsMap {
-		if strings.HasPrefix(k, "header_") {
-			headerName := strings.TrimPrefix(k, "header_")
-			headerValue := fmt.Sprintf("%v", v)
-			e.setDefaultHeader(headerName, headerValue)
-			venom.Debug(ctx, "Configured header '%s' with value '%s'", headerName, headerValue)
+	// Global headers (venom configuration file and testsuite "headers") are sent by every http
+	// step unless the step sets the same header itself. Their values are interpolated here, per
+	// request, because variables such as venom.testcase and venom.teststep.number do not exist
+	// yet when the testsuite variables are first computed.
+	var interpolationVars map[string]string
+	for name, value := range venom.HeadersFromCtx(ctx) {
+		if strings.Contains(value, "{{") {
+			if interpolationVars == nil {
+				var err error
+				if interpolationVars, err = venom.DumpStringPreserveCase(varsMap); err != nil {
+					return nil, fmt.Errorf("unable to dump variables to interpolate header %q: %v", name, err)
+				}
+			}
+			interpolated, err := interpolate.Do(value, interpolationVars)
+			if err != nil {
+				return nil, fmt.Errorf("unable to interpolate header %q: %v", name, err)
+			}
+			if strings.Contains(interpolated, "{{") {
+				venom.Warning(ctx, "header '%s' still contains unresolved variables: %s", name, interpolated)
+			}
+			value = interpolated
 		}
+		e.setDefaultHeader(name, value)
+		venom.Debug(ctx, "Configured header '%s' with value '%s'", name, value)
 	}
 
 	// If authentication format and value are provided, set the Authorization header
@@ -576,9 +592,12 @@ func isBodyJSONSupported(resp *http.Response) bool {
 
 // setDefaultHeader is a utility function to set a default header if it's not already present
 func (e Executor) setDefaultHeader(headerName, defaultValue string) {
-	if _, present := e.Headers[headerName]; !present {
-		e.Headers[headerName] = defaultValue
+	for name := range e.Headers {
+		if strings.EqualFold(name, headerName) {
+			return
+		}
 	}
+	e.Headers[headerName] = defaultValue
 }
 
 func (e Executor) TLSOptions(ctx context.Context) ([]func(*http.Transport) error, error) {

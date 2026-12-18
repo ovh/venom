@@ -108,3 +108,18 @@ func Test_initFromEnv(t *testing.T) {
 		}
 	}
 }
+
+func Test_initFromReaderConfigFile_headers(t *testing.T) {
+	t.Cleanup(func() { headers = nil })
+
+	err := initFromReaderConfigFile(strings.NewReader(`
+headers:
+  X-Test-Run-Id: "jenkins-{{.build_number}}"
+  baggage: "test.suite={{.venom.testsuite}}"
+`))
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{
+		"X-Test-Run-Id": "jenkins-{{.build_number}}",
+		"baggage":       "test.suite={{.venom.testsuite}}",
+	}, headers)
+}
