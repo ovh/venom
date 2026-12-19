@@ -6,11 +6,15 @@ import (
 	"io"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"text/template"
 )
 
-var interpolateRegex = regexp.MustCompile("({{[\\.\"a-zA-Z0-9._\\-µ|\\s]+}})")
+const quotedLiteral = `"(?:\\.|[^"\\])*"` + "|`[^`]*`"
+
+var interpolateRegex = regexp.MustCompile(`({{(?:` + quotedLiteral + `|[a-zA-Z0-9._µ|\s-])+}})`)
+var tokenRegex = regexp.MustCompile(quotedLiteral + `|[^\s|]+`)
 
 type void struct{}
 type val map[string]interface{}
@@ -94,34 +98,16 @@ func Do(input string, vars map[string]string) (string, error) {
 				}
 				processedExpression[expression] = void{}
 
-				var quotedStuff = []string{}
-				var trimmedExpression = strings.TrimPrefix(expression, "{{")
+				trimmedExpression := strings.TrimPrefix(expression, "{{")
 				trimmedExpression = strings.TrimSuffix(trimmedExpression, "}}")
-				splittedExpression := strings.Split(trimmedExpression, " ")
-
-				// case: {{"conf"|uvault}}
-				if len(splittedExpression) == 1 {
-					splittedExpression = strings.Split(trimmedExpression, "|")
-				}
-
-				for i, s := range splittedExpression {
-					splittedExpression[i] = strings.TrimSpace(s)
-					if splittedExpression[i] == "" {
-						continue
-					}
-
-					switch splittedExpression[i][0] {
+				for _, token := range tokenRegex.FindAllString(trimmedExpression, -1) {
+					switch token[0] {
 					case '.':
-						usedVariables[splittedExpression[i][1:]] = void{}
-					case '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
-						quotedStuff = append(quotedStuff, splittedExpression[i:]...)
-					case '"':
-						q := strings.TrimPrefix(splittedExpression[i], "\"")
-						q = strings.TrimSuffix(q, "\"")
-						quotedStuff = append(quotedStuff, q)
-					case '|':
+						usedVariables[token[1:]] = void{}
+					case '"', '`', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+						continue
 					default:
-						usedHelpers[splittedExpression[i][0:]] = void{}
+						usedHelpers[token] = void{}
 					}
 				}
 
@@ -151,13 +137,7 @@ func Do(input string, vars map[string]string) (string, error) {
 				}
 
 				if !defaultIsUsed && (len(unknownVariables) > 0 || len(unknownHelpers) > 0) {
-					for _, s := range quotedStuff {
-						q := strings.Replace(sm[i][1], `"`+s+`"`, `\"`+s+`\"`, -1)
-						input = strings.Replace(input, sm[i][1], q, 1)
-						sm[i][1] = q
-					}
-
-					input = strings.Replace(input, sm[i][1], "{{\""+sm[i][1]+"\"}}", -1)
+					input = strings.ReplaceAll(input, sm[i][1], "{{"+strconv.Quote(sm[i][1])+"}}")
 				}
 			}
 		}

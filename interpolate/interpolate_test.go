@@ -73,7 +73,46 @@ func BenchmarkDoNothing(b *testing.B) {
 	}
 }
 
+func TestDoReplaceLiterals(t *testing.T) {
+	for _, tc := range []struct {
+		expression string
+		value      string
+		want       string
+	}{
+		{"{{.v | replace `foo bar` ``}}", "foo bar!", "!"},
+		{"{{.v | replace `a\"b` ``}}", `a"b!`, "!"},
+		{"{{.v | replace `a\nb` ``}}", "a\nb!", "!"},
+		{"{{.v | replace `&amp;` `&`}}", "a&amp;b", "a&b"},
+		{`{{.v | replace "a \"b\" | c" "/:?=,'"}}`, `a "b" | c`, "/:?=,'"},
+	} {
+		t.Run(tc.expression, func(t *testing.T) {
+			preserved, err := Do(tc.expression, nil)
+			assert.NoError(t, err)
+			assert.Equal(t, tc.expression, preserved)
+
+			got, err := Do(preserved, map[string]string{"v": tc.value})
+			assert.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
 func TestDo(t *testing.T) {
+	const backtickReplace = "{{.myurl | replace `amp;` ``}}"
+	const quotedReplace = `{{.myurl | replace "amp;" ""}}`
+	const escapedURL = "https://tututu/lalala?pumpumpum=0&amp;blablabla=1"
+	const wantURL = "https://tututu/lalala?pumpumpum=0&blablabla=1"
+
+	t.Run("defer backtick replace until myurl is set", func(t *testing.T) {
+		preserved, err := Do(backtickReplace, nil)
+		assert.NoError(t, err)
+		assert.Equal(t, backtickReplace, preserved)
+
+		got, err := Do(preserved, map[string]string{"myurl": escapedURL})
+		assert.NoError(t, err)
+		assert.Equal(t, wantURL, got)
+	})
+
 	type args struct {
 		input string
 		vars  map[string]string
@@ -85,6 +124,18 @@ func TestDo(t *testing.T) {
 		wantErr bool
 		enable  bool
 	}{
+		{
+			name:   "defer double-quoted replace when myurl is missing",
+			args:   args{input: quotedReplace},
+			want:   quotedReplace,
+			enable: true,
+		},
+		{
+			name:   "backtick replace with myurl already set",
+			args:   args{input: backtickReplace, vars: map[string]string{"myurl": escapedURL}},
+			want:   wantURL,
+			enable: true,
+		},
 		{
 			name: "default value with empty default",
 			args: args{
